@@ -1,0 +1,649 @@
+import json
+from datetime import datetime
+
+import flet as ft
+
+CLAVE_DATOS = "marcador_baloncesto.datos"
+ESTADISTICAS = ["Puntos", "Rebotes", "Robos", "Asistencias", "Tapones"]
+
+
+def stats_equipo_vacias():
+    return {
+        "tl_metidos": 0,
+        "tl_tirados": 0,
+        "balones_perdidos": 0,
+        "balones_defensivos_perdidos": 0,
+    }
+
+
+async def main(page: ft.Page):
+    page.title = "Marcador de baloncesto"
+    page.theme_mode = ft.ThemeMode.DARK
+    page.bgcolor = "#101820"
+    page.padding = 16
+    page.scroll = ft.ScrollMode.AUTO
+
+    # Servicio de almacenamiento persistente de Flet.
+    prefs = ft.SharedPreferences()
+
+    contenido_guardado = await prefs.get(CLAVE_DATOS)
+
+    try:
+        datos = json.loads(contenido_guardado) if contenido_guardado else {}
+    except (TypeError, json.JSONDecodeError):
+        datos = {}
+
+    datos.setdefault("jugadores", [])
+    datos.setdefault("partidos", [])
+
+    jugadores_activos = []
+    estadisticas = {}
+    equipo_local_stats = stats_equipo_vacias()
+    puntos_local = 0
+    puntos_visitante = 0
+    marcados_para_borrar = set()
+
+    estado = ft.Text("", color="#FFCC66")
+
+    campo_jugadores = ft.TextField(
+        label="Dorsales para este partido",
+        hint_text="Ejemplo: 4, 7, 12, 23",
+        helper="Escribe números del 1 al 99 separados por comas.",
+        value=", ".join(str(n) for n in datos["jugadores"]),
+        border_color="#32D583",
+        focused_border_color="#32D583",
+    )
+
+    campo_local = ft.TextField(
+        label="Tu equipo",
+        value="Local",
+        expand=True,
+    )
+
+    campo_visitante = ft.TextField(
+        label="Equipo rival",
+        value="Visitante",
+        expand=True,
+    )
+
+    def guardar_en_pantalla(mensaje):
+        estado.value = mensaje
+        page.update()
+
+    async def guardar_datos():
+        await prefs.set(
+            CLAVE_DATOS,
+            json.dumps(datos, ensure_ascii=False),
+        )
+
+    def tarjeta(control, color="#1B2A34"):
+        return ft.Container(
+            content=control,
+            padding=16,
+            border_radius=16,
+            bgcolor=color,
+        )
+
+    def obtener_stats_equipo_local(partido):
+        loc = partido.get("equipo_local_stats")
+        if not loc:
+            loc = partido.get("equipo_stats", {}).get("local", stats_equipo_vacias())
+        return {
+            "tl_metidos": loc.get("tl_metidos", 0),
+            "tl_tirados": loc.get("tl_tirados", 0),
+            "balones_perdidos": loc.get("balones_perdidos", 0),
+            "balones_defensivos_perdidos": loc.get("balones_defensivos_perdidos", 0),
+        }
+
+    def resumen_equipo_local(partido):
+        loc = obtener_stats_equipo_local(partido)
+        nombre_local = partido.get("equipo_local", "Local")
+
+        return (
+            f"{nombre_local} (equipo): TL {loc['tl_metidos']}/{loc['tl_tirados']} | "
+            f"BP {loc['balones_perdidos']} | "
+            f"BDP {loc['balones_defensivos_perdidos']}"
+        )
+
+    def resumen_jugadores(partido):
+        jugadores = partido.get("jugadores", {})
+        if not jugadores:
+            return "Sin estadísticas individuales"
+
+        partes = []
+        for dorsal, valores in jugadores.items():
+            partes.append(
+                f"#{dorsal}: "
+                f"{valores.get('Puntos', 0)} pts, "
+                f"{valores.get('Rebotes', 0)} reb, "
+                f"{valores.get('Robos', 0)} rob, "
+                f"{valores.get('Asistencias', 0)} asi, "
+                f"{valores.get('Tapones', 0)} tap"
+            )
+        return "\n".join(partes)
+
+    def mostrar_detalle_partido(partido):
+        page.controls.clear()
+
+        nombre_local = partido.get("equipo_local", "Local")
+        nombre_visitante = partido.get("equipo_visitante", "Visitante")
+        loc = obtener_stats_equipo_local(partido)
+        jugadores = partido.get("jugadores", {})
+
+        controles_jugadores = [
+            ft.Text(
+                "ESTADÍSTICAS DE JUGADORES",
+                size=19,
+                weight=ft.FontWeight.BOLD,
+                color="#32D583",
+            )
+        ]
+
+        if not jugadores:
+            controles_jugadores.append(
+                tarjeta(ft.Text("Sin estadísticas individuales registradas.", color="#B7C4CC"))
+            )
+        else:
+            for dorsal in sorted(jugadores.keys(), key=lambda x: int(x) if str(x).isdigit() else 0):
+                valores = jugadores[dorsal]
+                lineas = [
+                    ft.Text(f"Jugador #{dorsal}", size=18, weight=ft.FontWeight.BOLD),
+                ]
+                for nombre_stat in ESTADISTICAS:
+                    lineas.append(
+                        ft.Text(f"{nombre_stat}: {valores.get(nombre_stat, 0)}", size=15)
+                    )
+                controles_jugadores.append(tarjeta(ft.Column(lineas, spacing=4)))
+
+        page.add(
+            ft.Row(
+                [
+                    ft.TextButton(
+                        "Volver",
+                        icon=ft.Icons.ARROW_BACK,
+                        on_click=lambda e: mostrar_inicio(),
+                    ),
+                    ft.Text(
+                        "DETALLE DEL PARTIDO",
+                        size=19,
+                        weight=ft.FontWeight.BOLD,
+                        color="#32D583",
+                    ),
+                ]
+            ),
+            tarjeta(
+                ft.Column(
+                    [
+                        ft.Text(partido.get("fecha", ""), size=13, color="#B7C4CC"),
+                        ft.Row(
+                            [
+                                ft.Text(nombre_local, expand=True, text_align=ft.TextAlign.CENTER),
+                                ft.Text(nombre_visitante, expand=True, text_align=ft.TextAlign.CENTER),
+                            ]
+                        ),
+                        ft.Text(
+                            f"{partido.get('puntos_local', 0)}  —  {partido.get('puntos_visitante', 0)}",
+                            size=42,
+                            weight=ft.FontWeight.BOLD,
+                            text_align=ft.TextAlign.CENTER,
+                            color="#FFFFFF",
+                        ),
+                    ],
+                    horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+                    spacing=8,
+                ),
+                color="#20323D",
+            ),
+            ft.Text(
+                "ESTADÍSTICAS DE EQUIPO",
+                size=19,
+                weight=ft.FontWeight.BOLD,
+                color="#32D583",
+            ),
+            tarjeta(
+                ft.Column(
+                    [
+                        ft.Text(nombre_local, size=18, weight=ft.FontWeight.BOLD),
+                        ft.Text(f"Tiros libres metidos: {loc['tl_metidos']}", size=15),
+                        ft.Text(f"Tiros libres tirados: {loc['tl_tirados']}", size=15),
+                        ft.Text(f"Balones perdidos: {loc['balones_perdidos']}", size=15),
+                        ft.Text(f"Balones defensivos perdidos: {loc['balones_defensivos_perdidos']}", size=15),
+                    ],
+                    spacing=4,
+                )
+            ),
+            ft.Column(controls=controles_jugadores, spacing=10),
+        )
+        page.update()
+
+    def mostrar_inicio():
+        page.controls.clear()
+
+        total_partidos = len(datos["partidos"])
+        marcados_validos = {idx for idx in marcados_para_borrar if 0 <= idx < total_partidos}
+        marcados_para_borrar.clear()
+        marcados_para_borrar.update(marcados_validos)
+
+        async def eliminar_marcados(e):
+            if not marcados_para_borrar:
+                guardar_en_pantalla("Marca primero el tick de los partidos que quieras eliminar.")
+                return
+
+            indices_a_borrar = set(marcados_para_borrar)
+            datos["partidos"] = [
+                partido
+                for idx, partido in enumerate(datos["partidos"])
+                if idx not in indices_a_borrar
+            ]
+            marcados_para_borrar.clear()
+            estado.value = ""
+            await guardar_datos()
+            mostrar_inicio()
+
+        page.add(
+            ft.Text(
+                "BASKET SCORE",
+                size=28,
+                weight=ft.FontWeight.BOLD,
+                color="#32D583",
+            ),
+            ft.Text(
+                "Marcador y estadísticas del partido",
+                color="#B7C4CC",
+            ),
+            estado,
+            tarjeta(
+                ft.Column(
+                    [
+                        ft.Text(
+                            "Preparar partido",
+                            size=20,
+                            weight=ft.FontWeight.BOLD,
+                        ),
+                        campo_jugadores,
+                        ft.Row(
+                            [campo_local, campo_visitante],
+                            spacing=10,
+                        ),
+                        ft.FilledButton(
+                            "Empezar partido",
+                            icon=ft.Icons.PLAY_ARROW,
+                            on_click=empezar_partido,
+                        ),
+                    ],
+                    spacing=14,
+                )
+            ),
+            ft.Row(
+                [
+                    ft.Text(
+                        f"Historial: {total_partidos} partidos",
+                        size=20,
+                        weight=ft.FontWeight.BOLD,
+                        expand=True,
+                    ),
+                    ft.OutlinedButton(
+                        f"Eliminar ({len(marcados_para_borrar)})",
+                        icon=ft.Icons.DELETE_OUTLINE,
+                        disabled=len(marcados_para_borrar) == 0,
+                        on_click=eliminar_marcados,
+                    ),
+                ],
+                alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+            ),
+        )
+
+        if not datos["partidos"]:
+            page.add(
+                ft.Text(
+                    "Los partidos que guardes aparecerán aquí.",
+                    color="#B7C4CC",
+                )
+            )
+        else:
+            for idx in range(total_partidos - 1, -1, -1):
+                partido = datos["partidos"][idx]
+                resumen = (
+                    f"{partido.get('fecha', '')}\n"
+                    f"{partido.get('equipo_local', 'Local')} "
+                    f"{partido.get('puntos_local', 0)} — "
+                    f"{partido.get('puntos_visitante', 0)} "
+                    f"{partido.get('equipo_visitante', 'Visitante')}"
+                )
+
+                def al_cambiar_tick(e, i=idx):
+                    if e.control.value:
+                        marcados_para_borrar.add(i)
+                    else:
+                        marcados_para_borrar.discard(i)
+                    mostrar_inicio()
+
+                tick = ft.Checkbox(
+                    value=idx in marcados_para_borrar,
+                    on_change=al_cambiar_tick,
+                )
+
+                contenido_tarjeta = ft.Column(
+                    [
+                        ft.Row(
+                            [
+                                tick,
+                                ft.Container(
+                                    content=ft.Row(
+                                        [
+                                            ft.Text(resumen, size=16, expand=True),
+                                            ft.Icon(ft.Icons.CHEVRON_RIGHT, color="#32D583"),
+                                        ],
+                                        alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                                    ),
+                                    expand=True,
+                                    on_click=lambda e, p=partido: mostrar_detalle_partido(p),
+                                ),
+                            ],
+                            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                        ),
+                        ft.Text(
+                            resumen_equipo_local(partido),
+                            size=13,
+                            color="#32D583",
+                        ),
+                        ft.Text(
+                            resumen_jugadores(partido),
+                            size=13,
+                            color="#B7C4CC",
+                        ),
+                    ],
+                    spacing=6,
+                )
+
+                page.add(tarjeta(contenido_tarjeta))
+
+        page.update()
+
+    def empezar_partido(e):
+        nonlocal jugadores_activos, puntos_local, puntos_visitante, estadisticas, equipo_local_stats
+
+        try:
+            dorsales = [
+                int(parte.strip())
+                for parte in campo_jugadores.value.split(",")
+                if parte.strip()
+            ]
+        except ValueError:
+            guardar_en_pantalla("Usa solo números separados por comas.")
+            return
+
+        if not dorsales:
+            guardar_en_pantalla("Escribe al menos un dorsal.")
+            return
+
+        if any(dorsal < 1 or dorsal > 99 for dorsal in dorsales):
+            guardar_en_pantalla("Los dorsales válidos van del 1 al 99.")
+            return
+
+        jugadores_activos = sorted(set(dorsales))
+        datos["jugadores"] = jugadores_activos
+
+        puntos_local = 0
+        puntos_visitante = 0
+        equipo_local_stats = stats_equipo_vacias()
+        estadisticas = {
+            dorsal: {nombre: 0 for nombre in ESTADISTICAS}
+            for dorsal in jugadores_activos
+        }
+
+        mostrar_partido()
+
+    def mostrar_partido():
+        page.controls.clear()
+
+        nombre_local = campo_local.value.strip() or "Local"
+        nombre_visitante = campo_visitante.value.strip() or "Visitante"
+
+        marcador = ft.Text(
+            f"{puntos_local}  —  {puntos_visitante}",
+            size=46,
+            weight=ft.FontWeight.BOLD,
+            text_align=ft.TextAlign.CENTER,
+            color="#FFFFFF",
+        )
+
+        def cambiar_marcador(e, lado, cantidad):
+            nonlocal puntos_local, puntos_visitante
+
+            if lado == "local":
+                puntos_local = max(0, puntos_local + cantidad)
+            else:
+                puntos_visitante = max(0, puntos_visitante + cantidad)
+
+            marcador.value = f"{puntos_local}  —  {puntos_visitante}"
+            page.update()
+
+        controles = [
+            ft.Row(
+                [
+                    ft.TextButton(
+                        "Volver",
+                        icon=ft.Icons.ARROW_BACK,
+                        on_click=lambda e: mostrar_inicio(),
+                    ),
+                    ft.Text(
+                        "PARTIDO EN CURSO",
+                        size=19,
+                        weight=ft.FontWeight.BOLD,
+                        color="#32D583",
+                    ),
+                ]
+            ),
+            tarjeta(
+                ft.Column(
+                    [
+                        ft.Row(
+                            [
+                                ft.Text(nombre_local, expand=True, text_align=ft.TextAlign.CENTER),
+                                ft.Text(nombre_visitante, expand=True, text_align=ft.TextAlign.CENTER),
+                            ]
+                        ),
+                        marcador,
+                    ],
+                    horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+                    spacing=10,
+                ),
+                color="#20323D",
+            ),
+        ]
+
+        for cantidad in (1, 2, 3):
+            controles.append(
+                ft.Row(
+                    [
+                        ft.OutlinedButton(
+                            f"+{cantidad} {nombre_local}",
+                            on_click=lambda e, p=cantidad: cambiar_marcador(e, "local", p),
+                        ),
+                        ft.OutlinedButton(
+                            f"+{cantidad} {nombre_visitante}",
+                            on_click=lambda e, p=cantidad: cambiar_marcador(e, "visitante", p),
+                        ),
+                    ],
+                    alignment=ft.MainAxisAlignment.CENTER,
+                    wrap=True,
+                )
+            )
+
+        controles.append(
+            ft.Row(
+                [
+                    ft.TextButton(
+                        "−1 local",
+                        on_click=lambda e: cambiar_marcador(e, "local", -1),
+                    ),
+                    ft.TextButton(
+                        "−1 visitante",
+                        on_click=lambda e: cambiar_marcador(e, "visitante", -1),
+                    ),
+                ],
+                alignment=ft.MainAxisAlignment.CENTER,
+            )
+        )
+
+        # Estadísticas generales solo del equipo local.
+        controles.append(
+            ft.Text(
+                "ESTADÍSTICAS DE EQUIPO",
+                size=19,
+                weight=ft.FontWeight.BOLD,
+                color="#32D583",
+            )
+        )
+
+        filas_eq = [
+            ft.Text(
+                nombre_local,
+                size=18,
+                weight=ft.FontWeight.BOLD,
+            )
+        ]
+
+        def fila_contador_local(label_prefijo, clave):
+            etiqueta = ft.Text(
+                f"{label_prefijo}: {equipo_local_stats[clave]}",
+                expand=True,
+            )
+
+            def cambiar_eq(e, k=clave, t=etiqueta, delta=1):
+                equipo_local_stats[k] = max(0, equipo_local_stats[k] + delta)
+                if (
+                    k == "tl_metidos"
+                    and delta > 0
+                    and equipo_local_stats["tl_tirados"] < equipo_local_stats["tl_metidos"]
+                ):
+                    equipo_local_stats["tl_tirados"] = equipo_local_stats["tl_metidos"]
+                t.value = f"{label_prefijo}: {equipo_local_stats[k]}"
+                page.update()
+
+            return ft.Row(
+                [
+                    etiqueta,
+                    ft.IconButton(
+                        icon=ft.Icons.REMOVE,
+                        on_click=lambda e, c=cambiar_eq: c(e, delta=-1),
+                    ),
+                    ft.IconButton(
+                        icon=ft.Icons.ADD,
+                        on_click=lambda e, c=cambiar_eq: c(e, delta=1),
+                    ),
+                ]
+            )
+
+        filas_eq.extend(
+            [
+                fila_contador_local("Tiros libres metidos", "tl_metidos"),
+                fila_contador_local("Tiros libres tirados", "tl_tirados"),
+                fila_contador_local("Balones perdidos", "balones_perdidos"),
+                fila_contador_local("Balones defensivos perdidos", "balones_defensivos_perdidos"),
+            ]
+        )
+        controles.append(tarjeta(ft.Column(filas_eq, spacing=3)))
+
+        # Estadísticas individuales por jugador (incluye Tapones).
+        controles.append(
+            ft.Text(
+                "ESTADÍSTICAS DE JUGADORES",
+                size=19,
+                weight=ft.FontWeight.BOLD,
+                color="#32D583",
+            )
+        )
+
+        for dorsal in jugadores_activos:
+            filas = [
+                ft.Text(
+                    f"Jugador #{dorsal}",
+                    size=18,
+                    weight=ft.FontWeight.BOLD,
+                )
+            ]
+
+            for nombre_stat in ESTADISTICAS:
+                etiqueta = ft.Text(
+                    f"{nombre_stat}: {estadisticas[dorsal][nombre_stat]}",
+                    expand=True,
+                )
+
+                def cambiar_stat(e, numero, clave, cantidad, texto):
+                    estadisticas[numero][clave] = max(
+                        0,
+                        estadisticas[numero][clave] + cantidad,
+                    )
+                    texto.value = f"{clave}: {estadisticas[numero][clave]}"
+                    page.update()
+
+                filas.append(
+                    ft.Row(
+                        [
+                            etiqueta,
+                            ft.IconButton(
+                                icon=ft.Icons.REMOVE,
+                                on_click=lambda e, n=dorsal, s=nombre_stat, t=etiqueta:
+                                    cambiar_stat(e, n, s, -1, t),
+                            ),
+                            ft.IconButton(
+                                icon=ft.Icons.ADD,
+                                on_click=lambda e, n=dorsal, s=nombre_stat, t=etiqueta:
+                                    cambiar_stat(e, n, s, 1, t),
+                            ),
+                        ]
+                    )
+                )
+
+            controles.append(tarjeta(ft.Column(filas, spacing=3)))
+
+        async def guardar_partido(e):
+            partido = {
+                "fecha": datetime.now().strftime("%Y-%m-%d %H:%M"),
+                "equipo_local": nombre_local,
+                "equipo_visitante": nombre_visitante,
+                "puntos_local": puntos_local,
+                "puntos_visitante": puntos_visitante,
+                "equipo_local_stats": dict(equipo_local_stats),
+                "jugadores": {
+                    str(dorsal): estadisticas[dorsal]
+                    for dorsal in jugadores_activos
+                },
+            }
+
+            datos["partidos"].append(partido)
+            datos["jugadores"] = jugadores_activos
+
+            await guardar_datos()
+            estado.value = "Partido guardado en este dispositivo."
+            mostrar_inicio()
+
+        controles.extend(
+            [
+                ft.FilledButton(
+                    "Guardar partido y terminar",
+                    icon=ft.Icons.SAVE,
+                    on_click=guardar_partido,
+                ),
+                ft.TextButton(
+                    "Cancelar partido",
+                    on_click=lambda e: mostrar_inicio(),
+                ),
+            ]
+        )
+
+        page.add(
+            ft.Column(
+                controls=controles,
+                spacing=10,
+                scroll=ft.ScrollMode.AUTO,
+            )
+        )
+        page.update()
+
+    mostrar_inicio()
+
+
+ft.run(main)
