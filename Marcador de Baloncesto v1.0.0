@@ -1,0 +1,399 @@
+import json
+from datetime import datetime
+
+import flet as ft
+
+CLAVE_DATOS = "club_baloncesto_v2.datos"
+ESTADISTICAS = ["Puntos", "Rebotes", "Robos", "Asistencias"]
+
+
+async def main(page: ft.Page):
+    page.title = "Basket Score"
+    page.theme_mode = ft.ThemeMode.DARK
+    page.bgcolor = "#101820"
+    page.padding = 16
+    page.scroll = ft.ScrollMode.AUTO
+
+    prefs = ft.SharedPreferences()
+
+    guardado = await prefs.get(CLAVE_DATOS)
+
+    if guardado:
+        try:
+            datos = json.loads(guardado)
+        except (TypeError, json.JSONDecodeError):
+            datos = {"jugadores": [], "partidos": []}
+    else:
+        datos = {"jugadores": [], "partidos": []}
+
+    datos.setdefault("jugadores", [])
+    datos.setdefault("partidos", [])
+
+    jugadores_activos = []
+    estadisticas = {}
+    puntos_local = 0
+    puntos_visitante = 0
+    pantalla_actual = "inicio"
+
+    campo_jugadores = ft.TextField(
+        label="Números de camiseta",
+        hint_text="Ejemplo: 4, 7, 12, 23",
+        value=", ".join(str(n) for n in datos["jugadores"]),
+        border_color="#32D583",
+        focused_border_color="#32D583",
+        helper="Escribe números del 1 al 99, separados por comas.",
+    )
+
+    nombre_local = ft.TextField(
+        label="Nombre de tu equipo",
+        value="Local",
+        width=150,
+    )
+
+    nombre_visitante = ft.TextField(
+        label="Equipo rival",
+        value="Visitante",
+        width=150,
+    )
+
+    async def guardar_datos():
+        await prefs.set(
+            CLAVE_DATOS,
+            json.dumps(datos, ensure_ascii=False),
+        )
+
+    def aviso(texto):
+        page.snack_bar = ft.SnackBar(content=ft.Text(texto))
+        page.snack_bar.open = True
+        page.update()
+
+    def tarjeta(contenido, color="#1B2A34"):
+        return ft.Container(
+            content=contenido,
+            padding=16,
+            border_radius=16,
+            bgcolor=color,
+            margin=ft.Margin.only(bottom=10),
+        )
+
+    def mostrar_inicio():
+        nonlocal pantalla_actual
+        pantalla_actual = "inicio"
+        page.controls.clear()
+
+        page.add(
+            ft.Text(
+                "BASKET SCORE",
+                size=28,
+                weight=ft.FontWeight.BOLD,
+                color="#32D583",
+            ),
+            ft.Text("Marcador y estadísticas del partido", color="#B7C4CC"),
+            ft.Container(height=8),
+            tarjeta(
+                ft.Column(
+                    [
+                        ft.Text(
+                            "Plantilla para este partido",
+                            size=19,
+                            weight=ft.FontWeight.BOLD,
+                        ),
+                        campo_jugadores,
+                        ft.Row(
+                            [nombre_local, nombre_visitante],
+                            alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                        ),
+                        ft.FilledButton(
+                            "EMPEZAR PARTIDO",
+                            icon=ft.Icons.PLAY_ARROW,
+                            on_click=empezar_partido,
+                            style=ft.ButtonStyle(
+                                bgcolor="#32D583",
+                                color="#101820",
+                            ),
+                        ),
+                    ],
+                    spacing=14,
+                )
+            ),
+            ft.Text(
+                f"Partidos guardados: {len(datos['partidos'])}",
+                size=20,
+                weight=ft.FontWeight.BOLD,
+            ),
+        )
+
+        if not datos["partidos"]:
+            page.add(
+                ft.Text(
+                    "El historial aparecerá aquí cuando guardes un partido.",
+                    color="#B7C4CC",
+                )
+            )
+        else:
+            for partido in reversed(datos["partidos"]):
+                resumen = (
+                    f"{partido.get('fecha', '')}\n"
+                    f"{partido.get('equipo_local', 'Local')} "
+                    f"{partido.get('puntos_local', 0)} — "
+                    f"{partido.get('puntos_visitante', 0)} "
+                    f"{partido.get('equipo_visitante', 'Visitante')}"
+                )
+                page.add(
+                    tarjeta(
+                        ft.Text(resumen, size=16),
+                        color="#1B2A34",
+                    )
+                )
+
+        page.update()
+
+    def empezar_partido(e):
+        nonlocal jugadores_activos, puntos_local, puntos_visitante, estadisticas
+
+        try:
+            numeros = [
+                int(parte.strip())
+                for parte in campo_jugadores.value.split(",")
+                if parte.strip()
+            ]
+        except ValueError:
+            aviso("Escribe solo números separados por comas.")
+            return
+
+        if any(numero < 1 or numero > 99 for numero in numeros):
+            aviso("Los números de camiseta deben estar entre 1 y 99.")
+            return
+
+        jugadores_activos = sorted(set(numeros))
+
+        if not jugadores_activos:
+            aviso("Escribe al menos un número de jugador.")
+            return
+
+        datos["jugadores"] = jugadores_activos
+
+        puntos_local = 0
+        puntos_visitante = 0
+        estadisticas = {
+            numero: {nombre: 0 for nombre in ESTADISTICAS}
+            for numero in jugadores_activos
+        }
+
+        mostrar_partido()
+
+    def mostrar_partido():
+        nonlocal pantalla_actual
+        pantalla_actual = "partido"
+        page.controls.clear()
+
+        marcador = ft.Text(
+            f"{puntos_local}  —  {puntos_visitante}",
+            size=44,
+            weight=ft.FontWeight.BOLD,
+            text_align=ft.TextAlign.CENTER,
+            color="#FFFFFF",
+        )
+
+        texto_local = ft.Text(
+            nombre_local.value or "Local",
+            size=16,
+            text_align=ft.TextAlign.CENTER,
+        )
+        texto_visitante = ft.Text(
+            nombre_visitante.value or "Visitante",
+            size=16,
+            text_align=ft.TextAlign.CENTER,
+        )
+
+        def cambiar_marcador(e, lado, cantidad):
+            nonlocal puntos_local, puntos_visitante
+
+            if lado == "local":
+                puntos_local = max(0, puntos_local + cantidad)
+            else:
+                puntos_visitante = max(0, puntos_visitante + cantidad)
+
+            marcador.value = f"{puntos_local}  —  {puntos_visitante}"
+            page.update()
+
+        controles = [
+            ft.Row(
+                [
+                    ft.IconButton(
+                        icon=ft.Icons.ARROW_BACK,
+                        tooltip="Volver",
+                        on_click=lambda e: mostrar_inicio(),
+                    ),
+                    ft.Text(
+                        "PARTIDO EN CURSO",
+                        size=20,
+                        weight=ft.FontWeight.BOLD,
+                        color="#32D583",
+                    ),
+                ],
+                alignment=ft.MainAxisAlignment.START,
+            ),
+            tarjeta(
+                ft.Column(
+                    [
+                        ft.Row(
+                            [texto_local, texto_visitante],
+                            alignment=ft.MainAxisAlignment.SPACE_AROUND,
+                        ),
+                        marcador,
+                    ],
+                    horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+                ),
+                color="#20323D",
+            ),
+        ]
+
+        for puntos in (1, 2, 3):
+            controles.append(
+                ft.Row(
+                    [
+                        ft.OutlinedButton(
+                            f"+{puntos} {nombre_local.value or 'Local'}",
+                            on_click=lambda e, p=puntos: cambiar_marcador(
+                                e, "local", p
+                            ),
+                        ),
+                        ft.OutlinedButton(
+                            f"+{puntos} {nombre_visitante.value or 'Visitante'}",
+                            on_click=lambda e, p=puntos: cambiar_marcador(
+                                e, "visitante", p
+                            ),
+                        ),
+                    ],
+                    alignment=ft.MainAxisAlignment.CENTER,
+                    wrap=True,
+                )
+            )
+
+        controles.append(
+            ft.Row(
+                [
+                    ft.TextButton(
+                        "−1 local",
+                        on_click=lambda e: cambiar_marcador(e, "local", -1),
+                    ),
+                    ft.TextButton(
+                        "−1 visitante",
+                        on_click=lambda e: cambiar_marcador(
+                            e, "visitante", -1
+                        ),
+                    ),
+                ],
+                alignment=ft.MainAxisAlignment.CENTER,
+            )
+        )
+
+        controles.append(
+            ft.Text(
+                "ESTADÍSTICAS DE JUGADORES",
+                size=19,
+                weight=ft.FontWeight.BOLD,
+                color="#32D583",
+            )
+        )
+
+        for numero in jugadores_activos:
+            filas_stats = [
+                ft.Text(
+                    f"Jugador #{numero}",
+                    size=18,
+                    weight=ft.FontWeight.BOLD,
+                )
+            ]
+
+            for nombre in ESTADISTICAS:
+                etiqueta = ft.Text(
+                    f"{nombre}: {estadisticas[numero][nombre]}",
+                    size=15,
+                    expand=True,
+                )
+
+                def cambiar_stat(e, n, clave, cantidad, control_texto):
+                    estadisticas[n][clave] = max(
+                        0,
+                        estadisticas[n][clave] + cantidad,
+                    )
+                    control_texto.value = (
+                        f"{clave}: {estadisticas[n][clave]}"
+                    )
+                    page.update()
+
+                filas_stats.append(
+                    ft.Row(
+                        [
+                            etiqueta,
+                            ft.IconButton(
+                                icon=ft.Icons.REMOVE,
+                                tooltip=f"Restar {nombre.lower()}",
+                                on_click=lambda e, n=numero, s=nombre, t=etiqueta:
+                                    cambiar_stat(e, n, s, -1, t),
+                            ),
+                            ft.IconButton(
+                                icon=ft.Icons.ADD,
+                                tooltip=f"Sumar {nombre.lower()}",
+                                on_click=lambda e, n=numero, s=nombre, t=etiqueta:
+                                    cambiar_stat(e, n, s, 1, t),
+                            ),
+                        ],
+                        spacing=2,
+                    )
+                )
+
+            controles.append(
+                tarjeta(ft.Column(filas_stats, spacing=2))
+            )
+
+        async def terminar_y_guardar(e):
+            partido = {
+                "fecha": datetime.now().strftime("%Y-%m-%d %H:%M"),
+                "equipo_local": nombre_local.value or "Local",
+                "equipo_visitante": nombre_visitante.value or "Visitante",
+                "puntos_local": puntos_local,
+                "puntos_visitante": puntos_visitante,
+                "jugadores": {
+                    str(numero): estadisticas[numero]
+                    for numero in jugadores_activos
+                },
+            }
+
+            datos["partidos"].append(partido)
+            await guardar_datos()
+            aviso("Partido guardado.")
+            mostrar_inicio()
+
+        controles.extend(
+            [
+                ft.Container(height=8),
+                ft.FilledButton(
+                    "GUARDAR Y TERMINAR",
+                    icon=ft.Icons.SAVE,
+                    on_click=terminar_y_guardar,
+                    style=ft.ButtonStyle(
+                        bgcolor="#32D583",
+                        color="#101820",
+                    ),
+                ),
+            ]
+        )
+
+        page.add(
+            ft.Column(
+                controls=controles,
+                spacing=10,
+                scroll=ft.ScrollMode.AUTO,
+            )
+        )
+        page.update()
+
+    mostrar_inicio()
+
+
+ft.run(main)
+
+
