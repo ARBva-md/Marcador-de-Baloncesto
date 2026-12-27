@@ -1,4 +1,4 @@
-# Marcador-de-Baloncesto v1.1.0
+# Marcador-de-Baloncesto v1.0.1
 Esta aplicación sirve para llevar el marcador de los partidos de baloncesto de forma sencilla. Permite añadir los dorsales de los jugadores (del 1 al 99) y contar de forma individual los puntos, rebotes, robos de balón y asistencias de cada uno. Además sirve para las estadísticas del equipo que son tiros libres, tiros libres metidos, balones perdidos y balones defensivos perdidos.
 
 NO INCLUYE :
